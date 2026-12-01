@@ -1,5 +1,5 @@
 /* 网络电台 · 离线缓存（只缓存页面外壳，音频与接口始终走网络） */
-const CACHE = 'radio-shell-v6';
+const CACHE = 'radio-shell-v7';
 const ROOT = './';
 const PAGE = './index.html';
 const ASSETS = [ROOT, PAGE, './manifest.webmanifest', './icon-192.png', './icon-512.png', './apple-touch-icon.png'];

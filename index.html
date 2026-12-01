@@ -31,22 +31,6 @@
   --accent:#e8a33d; --accent-wash:rgba(232,163,61,.13);
   --player-bg:#15120f; --toast-bg:#2a231c;
 }
-:root[data-theme="ocean"]{
-  --on-accent:#04121f;
-  --bg:#0a0e13; --bg-soft:#111823; --surface:#111823; --surface-hi:#172335;
-  --line:#1e2c3f; --line-strong:#2e4a6b;
-  --text:#eaf1fa; --text-2:#dce6f2; --muted:#8ba0b8; --faint:#5f7288;
-  --accent:#4fa3ff; --accent-wash:rgba(79,163,255,.13);
-  --player-bg:#0d141d; --toast-bg:#172435;
-}
-:root[data-theme="moss"]{
-  --on-accent:#06150d;
-  --bg:#0c1310; --bg-soft:#121b16; --surface:#131d17; --surface-hi:#1a2720;
-  --line:#22322a; --line-strong:#365344;
-  --text:#eaf2ec; --text-2:#dbe7df; --muted:#8ea698; --faint:#5f7568;
-  --accent:#5fc98d; --accent-wash:rgba(95,201,141,.13);
-  --player-bg:#0f1713; --toast-bg:#1a2720;
-}
 :root[data-theme="paper"]{
   --on-accent:#ffffff;
   --bg:#f4f1ea; --bg-soft:#ffffff; --surface:#ffffff; --surface-hi:#fbf8f2;
@@ -250,7 +234,7 @@ body.tip-on .rand-fab{bottom:calc(158px + env(safe-area-inset-bottom))}
 .fav-btn{
   width:38px;height:38px;flex:none;border:0;border-radius:9px;background:transparent;
   color:var(--faint);display:flex;align-items:center;justify-content:center;
-  cursor:pointer;padding:0;transition:color .15s,background .15s;
+  cursor:pointer;padding:0;touch-action:manipulation;transition:color .15s,background .15s;
 }
 .fav-btn svg{width:17px;height:17px}
 .fav-btn:hover{color:var(--accent);background:var(--accent-wash)}
@@ -366,8 +350,6 @@ body.tip-on .rand-fab{bottom:calc(158px + env(safe-area-inset-bottom))}
       </div>
       <div class="theme-pop" id="themePop" hidden>
         <button type="button" data-theme="ember"><i style="background:#e8a33d"></i>暖夜</button>
-        <button type="button" data-theme="ocean"><i style="background:#4fa3ff"></i>深海</button>
-        <button type="button" data-theme="moss"><i style="background:#5fc98d"></i>森野</button>
         <button type="button" data-theme="paper"><i style="background:#c9762a"></i>纸白</button>
       </div>
     </div>
@@ -375,7 +357,7 @@ body.tip-on .rand-fab{bottom:calc(158px + env(safe-area-inset-bottom))}
       <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true">
         <circle cx="11" cy="11" r="7"/><path d="M16.5 16.5L21 21"/>
       </svg>
-      <input id="q" type="search" placeholder="搜索电台名称" autocomplete="off" aria-label="搜索电台">
+      <input id="q" type="search" placeholder="搜索名称 / 标签 / 地区" autocomplete="off" aria-label="搜索电台">
       <button class="clear" id="clear" type="button" aria-label="清空搜索">清除</button>
     </div>
   </div>
@@ -596,7 +578,7 @@ const ICON_PLAY = '<path d="M8 5.5l10 6.5-10 6.5z"/>';
 
 /* ===== 配色主题 ===== */
 const THEME_KEY = 'radio_theme';
-const THEME_LIST = ['ember','ocean','moss','paper'];
+const THEME_LIST = ['ember','paper'];
 const themeBtn = document.getElementById('themeBtn');
 const themePop = document.getElementById('themePop');
 
@@ -787,6 +769,22 @@ function filterLabel(){
   return (f && f.k) ? f.label : '热门中文电台';
 }
 
+/* ===== 搜索：拆成多个关键词，名称 / 标签 / 地区全部命中才算匹配 ===== */
+function parseQuery(q){
+  return String(q || '').toLowerCase().split(/[\s,，、/|·;；:：\-_（）()【】\[\]「」'"“”]+/).filter(Boolean);
+}
+function stationHay(s){
+  return (s.name + ' ' + (s.tag || '') + ' ' + (s.region || '') + ' ' + (s.country || '')).toLowerCase();
+}
+function stationMatch(s, kws){
+  const h = stationHay(s);
+  return kws.every(function(k){ return h.indexOf(k) >= 0; });
+}
+function textMatch(text, kws){
+  const h = String(text || '').toLowerCase();
+  return kws.every(function(k){ return h.indexOf(k) >= 0; });
+}
+
 function render(list){
   if (filterKey) list = list.filter(chipMatch);
   stations = list;
@@ -846,7 +844,12 @@ function render(list){
     heart.innerHTML = HEART_SVG;
     heart.setAttribute('aria-label', (isFav(s) ? '取消收藏 ' : '收藏 ') + s.name);
     heart.setAttribute('aria-pressed', String(isFav(s)));
-    heart.addEventListener('click', function(ev){ ev.stopPropagation(); toggleFav(s); });
+    heart.addEventListener('click', function(ev){
+      ev.preventDefault();
+      ev.stopPropagation();
+      ev.stopImmediatePropagation();
+      toggleFav(s);
+    });
 
     const icon = document.createElement('span');
     icon.className = 'status-icon';
@@ -1131,7 +1134,9 @@ favBtn.addEventListener('click', function(){
   updateFavMarks();
 });
 
-npFav.addEventListener('click', function(){
+npFav.addEventListener('click', function(ev){
+  ev.preventDefault();
+  ev.stopPropagation();
   if (current) toggleFav(current);
 });
 
@@ -1295,21 +1300,22 @@ async function doSearch(q){
   if (favOnly) return;
   listTitle.textContent = '搜索「' + q + '」';
   setHint(false);
-  const ql = q.toLowerCase();
+  const kws = parseQuery(q);
 
   // 第一步：本地池立即出结果，不用等网络
-  const local = pool.filter(function(s){ return s.name.toLowerCase().indexOf(ql) >= 0; });
+  const local = pool.filter(function(s){ return stationMatch(s, kws); });
   if (local.length) render(local);
   else showState('正在搜索…', '正在从在线电台库查找');
 
-  // 第二步：在线补全（回来时确认用户没有改词、没切到收藏）
-  const raw = await api('/json/stations/search?name=' + encodeURIComponent(q) + '&limit=80&hidebroken=true&order=clickcount&reverse=true');
+  // 第二步：在线补全（回来时确认用户没有改词、没切到收藏）；在线接口只认名称，用第一个关键词
+  const onlineQ = kws[0] || q;
+  const raw = await api('/json/stations/search?name=' + encodeURIComponent(onlineQ) + '&limit=80&hidebroken=true&order=clickcount&reverse=true');
   if (favOnly || input.value.trim() !== q) return;
   let list = raw ? dedupe(raw.map(norm).filter(Boolean)).sort((a,b)=>b.clicks - a.clicks) : [];
-  const mineHit = mineStations().filter(function(s){ return s.name.toLowerCase().indexOf(ql) >= 0; });
+  const mineHit = mineStations().filter(function(s){ return stationMatch(s, kws); });
   if (mineHit.length) list = mineHit.concat(list.filter(function(s){ return !mineHit.some(function(m){ return m.url === s.url; }); }));
   if (!list.length && !raw){
-    list = local.length ? local : pool.filter(function(s){ return s.name.toLowerCase().indexOf(ql) >= 0; });
+    list = local.length ? local : pool.filter(function(s){ return stationMatch(s, kws); });
   }
   render(list);
 }
@@ -1327,11 +1333,8 @@ input.addEventListener('input', ()=>{
   // 本地先出结果：不等网络，输入即响应
   if (favOnly){ favOnly = false; updateFavMarks(); }
   if (q){
-    const ql = q.toLowerCase();
-    const local = pool.filter(function(s){
-      return (s.name + ' ' + (s.tag || '') + ' ' + (s.region || '') + ' ' + (s.country || ''))
-        .toLowerCase().indexOf(ql) >= 0;
-    });
+    const kws = parseQuery(q);
+    const local = pool.filter(function(s){ return stationMatch(s, kws); });
     listTitle.textContent = '搜索「' + q + '」';
     if (local.length) render(local);
     else showState('正在搜索…', '正在从在线电台库查找');
@@ -1489,7 +1492,7 @@ function setView(v){
   radioView.hidden = v !== 'radio';
   blogView.hidden = v !== 'blog';
   if (randFab) randFab.hidden = v !== 'radio';
-  input.placeholder = v === 'blog' ? '搜索节目名称' : '搜索电台名称';
+  input.placeholder = v === 'blog' ? '搜索节目名称' : '搜索名称 / 标签 / 地区';
   if (v === 'blog'){
     if (blogData) renderBlog(); else loadBlog();
   }else{
@@ -1606,9 +1609,9 @@ function makeEpCard(ep, isRandom){
 
 function renderBlog(){
   if (!blogData) return;
-  const q = input.value.trim().toLowerCase();
+  const kws = parseQuery(input.value);
   let list = flattenEpisodes();
-  if (q) list = list.filter(function(ep){ return (ep.title + ' ' + ep.show).toLowerCase().indexOf(q) >= 0; });
+  if (kws.length) list = list.filter(function(ep){ return textMatch(ep.title + ' ' + ep.show, kws); });
 
   blogList.innerHTML = '';
   blogCount.textContent = list.length ? '共 ' + list.length + ' 期 · 显示 ' + Math.min(blogLimit, list.length) : '';
@@ -1716,6 +1719,8 @@ if (randFab) randFab.addEventListener('click', shuffleStation);
 document.getElementById('chips').addEventListener('click', function(ev){
   const btn = ev.target.closest('.chip');
   if (!btn) return;
+  // 从收藏视图点分类时，先退出“只看收藏”状态，避免列表与爱心高亮不一致
+  if (favOnly){ favOnly = false; updateFavMarks(); }
   filterKey = btn.dataset.key || '';
   this.querySelectorAll('.chip').forEach(function(c){ c.classList.toggle('active', c === btn); });
   if (!input.value.trim()) listTitle.textContent = filterLabel();
