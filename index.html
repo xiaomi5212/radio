@@ -747,6 +747,35 @@ function letterOf(s){
   return ch ? ch.toUpperCase() : '♪';
 }
 
+/* 图片看门狗：进入可视区 6 秒内没加载出来就移除，避免失效图标一直挂起请求、让浏览器进度条不停转；
+   懒加载的离屏图不计时，等滚动到附近才开始观察 */
+function armImgWatch(img, fallbackArt, fallbackText){
+  let watch = null;
+  const arm = function(){
+    const t = setTimeout(function(){
+      if (!img.complete || img.naturalWidth === 0){
+        img.remove();
+        if (fallbackArt) fallbackArt.textContent = fallbackText || '♪';
+      }
+    }, 6000);
+    const clear = function(){ clearTimeout(t); };
+    img.addEventListener('load', clear);
+    img.addEventListener('error', clear);
+  };
+  if ('IntersectionObserver' in window){
+    watch = new IntersectionObserver(function(entries){
+      entries.forEach(function(en){
+        if (!en.isIntersecting) return;
+        watch.disconnect();
+        arm();
+      });
+    }, { rootMargin: '200px' });
+    watch.observe(img);
+  } else {
+    arm();
+  }
+}
+
 /* ===== 渲染 ===== */
 const FILTERS = [
   { k:'',        label:'全部' },
@@ -813,6 +842,7 @@ function render(list){
       img.alt = '';
       img.src = s.fav;
       img.onerror = function(){ img.remove(); art.textContent = letterOf(s); };
+      armImgWatch(img, art, letterOf(s));
       art.appendChild(img);
     } else {
       art.textContent = letterOf(s);
@@ -954,6 +984,7 @@ function setNowPlaying(s){
     img.alt = '';
     img.src = s.fav;
     img.onerror = function(){ img.remove(); npArt.textContent = letterOf(s); };
+    armImgWatch(img, npArt, letterOf(s));
     npArt.appendChild(img);
   } else {
     npArt.textContent = s ? letterOf(s) : '♪';
@@ -1243,15 +1274,28 @@ function setHint(on){
 
 let fullRetry = 0;
 
+/* 带超时的 JSON 拉取：避免某个请求一直挂起，让手机浏览器进度条不停转 */
+function fetchJSON(url, ms){
+  return new Promise(function(resolve, reject){
+    const ctrl = new AbortController();
+    const timer = setTimeout(function(){ ctrl.abort(); }, ms || 8000);
+    fetch(url, { cache: 'no-cache', signal: ctrl.signal })
+      .then(function(res){
+        clearTimeout(timer);
+        if (!res.ok) throw new Error('bad status');
+        return res.json();
+      })
+      .then(function(data){ resolve(data); })
+      .catch(function(e){ clearTimeout(timer); reject(e); });
+  });
+}
+
 /* 先读自己仓库里的静态列表（快、稳），拿不到再走线上接口 */
 async function fetchStations(){
   try{
-    const res = await fetch('stations.json', { cache: 'no-cache' });
-    if (res.ok){
-      const d = await res.json();
-      const arr = Array.isArray(d) ? d : (d && Array.isArray(d.list) ? d.list : null);
-      if (arr && arr.length) return arr;
-    }
+    const d = await fetchJSON('stations.json', 8000);
+    const arr = Array.isArray(d) ? d : (d && Array.isArray(d.list) ? d.list : null);
+    if (arr && arr.length) return arr;
   }catch(e){}
   return api('/json/stations/search?limit=200&hidebroken=true&order=clickcount&reverse=true&countrycode=CN');
 }
@@ -1506,9 +1550,8 @@ seg.addEventListener('click', function(ev){
 
 async function loadBlog(){
   try{
-    const res = await fetch('blog.json', { cache: 'no-cache' });
-    if (!res.ok) throw new Error('bad status');
-    blogData = await res.json();
+    const d = await fetchJSON('blog.json', 8000);
+    blogData = d;
     if (blogShow !== 'all' && !(blogData.shows || []).some(function(sh){ return sh.id === blogShow; })) blogShow = 'all';
     renderShowChips();
     renderBlog();
@@ -1578,6 +1621,7 @@ function makeEpCard(ep, isRandom){
     img.src = ep.cover;
     img.alt = '';
     img.onerror = function(){ art.textContent = '♪'; };
+    armImgWatch(img, art, '♪');
     art.appendChild(img);
   }else{
     art.textContent = '♪';
@@ -1827,7 +1871,16 @@ function renderResume(){
   const t = TAG[last.t] || '';
   document.getElementById('resumeMeta').textContent = ['继续收听', c, t, agoText(last.at)].filter(Boolean).join(' · ');
   const art = document.getElementById('resumeArt');
-  if (last.f) art.innerHTML = '<img src="' + last.f + '" alt="" loading="lazy" onerror="this.remove()">';
+  if (last.f){
+    const img = document.createElement('img');
+    img.referrerPolicy = 'no-referrer';
+    img.loading = 'lazy';
+    img.src = last.f;
+    img.alt = '';
+    img.onerror = function(){ img.remove(); art.textContent = (last.n || '?').trim().slice(0, 1); };
+    armImgWatch(img, art, (last.n || '?').trim().slice(0, 1));
+    art.appendChild(img);
+  }
   else art.textContent = (last.n || '?').trim().slice(0, 1);
 }
 
